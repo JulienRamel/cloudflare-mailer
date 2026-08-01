@@ -135,10 +135,9 @@ final class CloudflareApiTransport extends AbstractApiTransport
 
         $payload = [
             // Prefer the email's From header (has display name) over the envelope sender (bounce routing only).
-            'from' => $this->serializeFrom($email->getFrom()[0] ?? $envelope->getSender()),
-            // The REST API accepts plain email address strings only for to/cc/bcc (no display names).
+            'from' => $this->serializeAddress($email->getFrom()[0] ?? $envelope->getSender()),
             'to' => array_values(array_map(
-                static fn (Address $a) => $a->getEncodedAddress(),
+                $this->serializeAddress(...),
                 $this->getRecipients($email, $envelope),
             )),
             'subject' => $email->getSubject(),
@@ -153,22 +152,16 @@ final class CloudflareApiTransport extends AbstractApiTransport
         }
 
         if ($addresses = $email->getCc()) {
-            $payload['cc'] = array_values(array_map(
-                static fn (Address $a) => $a->getEncodedAddress(),
-                $addresses,
-            ));
+            $payload['cc'] = array_values(array_map($this->serializeAddress(...), $addresses));
         }
 
         if ($addresses = $email->getBcc()) {
-            $payload['bcc'] = array_values(array_map(
-                static fn (Address $a) => $a->getEncodedAddress(),
-                $addresses,
-            ));
+            $payload['bcc'] = array_values(array_map($this->serializeAddress(...), $addresses));
         }
 
         // reply_to is a dedicated top-level REST API field, not a custom header.
         if ($addresses = $email->getReplyTo()) {
-            $payload['reply_to'] = current($addresses)->getEncodedAddress();
+            $payload['reply_to'] = $this->serializeAddress(current($addresses));
         }
 
         [$attachments, $cidMap] = $this->buildAttachments($email);
@@ -267,13 +260,14 @@ final class CloudflareApiTransport extends AbstractApiTransport
     }
 
     /**
-     * Serializes the sender address to the format expected by the Cloudflare REST API:
+     * Serializes an address to the format expected by the Cloudflare REST API for
+     * from/to/cc/bcc/reply_to:
      * - plain email string when there is no display name
      * - {"address": "...", "name": "..."} object when a display name is present.
      *
      * @return string|array{address: string, name: string}
      */
-    private function serializeFrom(Address $address): string|array
+    private function serializeAddress(Address $address): string|array
     {
         if ($address->getName()) {
             return ['address' => $address->getEncodedAddress(), 'name' => $address->getName()];
