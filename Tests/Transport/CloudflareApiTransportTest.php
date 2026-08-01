@@ -96,13 +96,13 @@ class CloudflareApiTransportTest extends TestCase
         $transport->send($email);
     }
 
-    public function testRecipientsAreSentAsPlainEmailAddresses(): void
+    public function testNamedRecipientUsesStructuredToObject(): void
     {
-        // The Cloudflare REST API only accepts plain email strings for to/cc/bcc.
+        // The Cloudflare REST API accepts {"address":"...","name":"..."} for to/cc/bcc, same as from.
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             $body = json_decode($options['body'], true);
 
-            self::assertSame(['tony@avengers.com'], $body['to'], 'to must contain plain email addresses only');
+            self::assertSame([['address' => 'tony@avengers.com', 'name' => 'Tony Stark']], $body['to']);
 
             return $this->successResponse(['tony@avengers.com']);
         });
@@ -112,6 +112,27 @@ class CloudflareApiTransportTest extends TestCase
         $email = (new Email())
             ->from('from@example.com')
             ->to(new Address('tony@avengers.com', 'Tony Stark'))
+            ->subject('Hello!')
+            ->text('Body');
+
+        $transport->send($email);
+    }
+
+    public function testAnonymousRecipientUsesPlainStringTo(): void
+    {
+        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
+            $body = json_decode($options['body'], true);
+
+            self::assertSame(['tony@avengers.com'], $body['to']);
+
+            return $this->successResponse(['tony@avengers.com']);
+        });
+
+        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
+
+        $email = (new Email())
+            ->from('from@example.com')
+            ->to('tony@avengers.com')
             ->subject('Hello!')
             ->text('Body');
 
@@ -172,6 +193,30 @@ class CloudflareApiTransportTest extends TestCase
         $transport->send($email);
     }
 
+    public function testSendWithNamedCcAndBccUsesStructuredObjects(): void
+    {
+        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
+            $body = json_decode($options['body'], true);
+
+            self::assertSame([['address' => 'cc@example.com', 'name' => 'CC Person']], $body['cc']);
+            self::assertSame([['address' => 'bcc@example.com', 'name' => 'BCC Person']], $body['bcc']);
+
+            return $this->successResponse(['to@example.com']);
+        });
+
+        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
+
+        $email = (new Email())
+            ->from('from@example.com')
+            ->to('to@example.com')
+            ->cc(new Address('cc@example.com', 'CC Person'))
+            ->bcc(new Address('bcc@example.com', 'BCC Person'))
+            ->subject('Test')
+            ->text('Body');
+
+        $transport->send($email);
+    }
+
     public function testReplyToIsTopLevelField(): void
     {
         // reply_to must be a dedicated REST API field, not buried inside the headers object.
@@ -191,6 +236,28 @@ class CloudflareApiTransportTest extends TestCase
             ->from('from@example.com')
             ->to('to@example.com')
             ->replyTo('reply@example.com')
+            ->subject('Test')
+            ->text('Body');
+
+        $transport->send($email);
+    }
+
+    public function testNamedReplyToUsesStructuredObject(): void
+    {
+        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
+            $body = json_decode($options['body'], true);
+
+            self::assertSame(['address' => 'reply@example.com', 'name' => 'Support'], $body['reply_to']);
+
+            return $this->successResponse(['to@example.com']);
+        });
+
+        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
+
+        $email = (new Email())
+            ->from('from@example.com')
+            ->to('to@example.com')
+            ->replyTo(new Address('reply@example.com', 'Support'))
             ->subject('Test')
             ->text('Body');
 

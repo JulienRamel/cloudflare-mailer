@@ -178,10 +178,6 @@ Cloudflare Email result:
 
 ## Known limitations
 
-**Recipient display names are not supported.** The Cloudflare REST API only accepts plain email addresses for `to`, `cc`, and `bcc` fields. If you set `new Address('john@example.com', 'John Doe')` as a recipient, only `john@example.com` will be sent — the display name `John Doe` will not appear in the delivered email's `To` header.
-
-The sender (`from`) supports display names via the `{"address": "...", "name": "..."}` format.
-
 **Maximum 50 recipients** combined across `to`, `cc`, and `bcc`. An `InvalidArgumentException` is thrown before the API call if this limit is exceeded.
 
 **Single `Reply-To` address.** If multiple reply-to addresses are set, only the first one is sent.
