@@ -50,106 +50,21 @@ class CloudflareApiTransportTest extends TestCase
         ];
     }
 
-    public function testSendWithNamedSenderUsesStructuredFromObject(): void
-    {
-        // The Cloudflare REST API expects {"address":"...","name":"..."} for from when a display name is set.
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertIsArray($body['from'], 'from must be an object when a display name is present');
-            self::assertSame('fabien@symfony.com', $body['from']['address']);
-            self::assertSame('Fabien Potencier', $body['from']['name']);
-
-            return $this->successResponse(['tony@avengers.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $email = (new Email())
-            ->from(new Address('fabien@symfony.com', 'Fabien Potencier'))
-            ->to('tony@avengers.com')
-            ->subject('Hello!')
-            ->text('Hello there!');
-
-        $transport->send($email);
-    }
-
-    public function testSendWithAnonymousSenderUsesPlainStringFrom(): void
-    {
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertIsString($body['from'], 'from must be a plain string when there is no display name');
-            self::assertSame('noreply@example.com', $body['from']);
-
-            return $this->successResponse(['to@example.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $email = (new Email())
-            ->from('noreply@example.com')
-            ->to('to@example.com')
-            ->subject('Hello!')
-            ->text('Body');
-
-        $transport->send($email);
-    }
-
-    public function testNamedRecipientUsesStructuredToObject(): void
-    {
-        // The Cloudflare REST API accepts {"address":"...","name":"..."} for to/cc/bcc, same as from.
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertSame([['address' => 'tony@avengers.com', 'name' => 'Tony Stark']], $body['to']);
-
-            return $this->successResponse(['tony@avengers.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $email = (new Email())
-            ->from('from@example.com')
-            ->to(new Address('tony@avengers.com', 'Tony Stark'))
-            ->subject('Hello!')
-            ->text('Body');
-
-        $transport->send($email);
-    }
-
-    public function testAnonymousRecipientUsesPlainStringTo(): void
-    {
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertSame(['tony@avengers.com'], $body['to']);
-
-            return $this->successResponse(['tony@avengers.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $email = (new Email())
-            ->from('from@example.com')
-            ->to('tony@avengers.com')
-            ->subject('Hello!')
-            ->text('Body');
-
-        $transport->send($email);
-    }
-
     public function testSendSuccessfulEmail(): void
     {
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             self::assertSame('POST', $method);
-            self::assertSame('https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/email/sending/send', $url);
+            self::assertSame('https://api.cloudflare.com/client/v4/accounts/ACCOUNT_ID/email/sending/send_raw', $url);
             self::assertStringContainsString('Authorization: Bearer API_TOKEN', implode("\n", $options['headers'] ?? $options['request_headers'] ?? []));
 
             $body = json_decode($options['body'], true);
-            self::assertSame('Hello!', $body['subject']);
-            self::assertSame('Hello there!', $body['text']);
-            self::assertSame('<h1>Hello!</h1>', $body['html']);
+            self::assertSame('fabien@symfony.com', $body['from'], 'from must be the plain envelope-sender address (no display name)');
+            self::assertSame(['tony@avengers.com'], $body['recipients']);
+            self::assertStringContainsString('Subject: Hello!', $body['mime_message']);
+            self::assertStringContainsString('Hello there!', $body['mime_message']);
+            self::assertStringContainsString('<h1>Hello!</h1>', $body['mime_message']);
+            self::assertStringContainsString('From: Fabien Potencier <fabien@symfony.com>', $body['mime_message']);
+            self::assertStringContainsString('To: Tony Stark <tony@avengers.com>', $body['mime_message']);
 
             return $this->successResponse(['tony@avengers.com']);
         });
@@ -169,13 +84,19 @@ class CloudflareApiTransportTest extends TestCase
         self::assertStringContainsString('tony@avengers.com', $sentMessage->getDebug());
     }
 
-    public function testSendWithCcAndBcc(): void
+    public function testRecipientsCombineToCcAndBccForTheSmtpEnvelope(): void
     {
+        // Bcc must reach the envelope recipients list but must NOT leak into the mime_message body.
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             $body = json_decode($options['body'], true);
 
-            self::assertSame(['cc@example.com'], $body['cc']);
-            self::assertSame(['bcc@example.com'], $body['bcc']);
+            self::assertSame(
+                ['to@example.com', 'cc@example.com', 'bcc@example.com'],
+                $body['recipients'],
+            );
+            self::assertStringContainsString('To: to@example.com', $body['mime_message']);
+            self::assertStringContainsString('Cc: cc@example.com', $body['mime_message']);
+            self::assertStringNotContainsString('bcc@example.com', $body['mime_message'], 'Bcc must not be visible in the raw MIME message');
 
             return $this->successResponse(['to@example.com']);
         });
@@ -193,39 +114,13 @@ class CloudflareApiTransportTest extends TestCase
         $transport->send($email);
     }
 
-    public function testSendWithNamedCcAndBccUsesStructuredObjects(): void
+    public function testReplyToHeaderIsPresentInMimeMessage(): void
     {
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             $body = json_decode($options['body'], true);
 
-            self::assertSame([['address' => 'cc@example.com', 'name' => 'CC Person']], $body['cc']);
-            self::assertSame([['address' => 'bcc@example.com', 'name' => 'BCC Person']], $body['bcc']);
-
-            return $this->successResponse(['to@example.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $email = (new Email())
-            ->from('from@example.com')
-            ->to('to@example.com')
-            ->cc(new Address('cc@example.com', 'CC Person'))
-            ->bcc(new Address('bcc@example.com', 'BCC Person'))
-            ->subject('Test')
-            ->text('Body');
-
-        $transport->send($email);
-    }
-
-    public function testReplyToIsTopLevelField(): void
-    {
-        // reply_to must be a dedicated REST API field, not buried inside the headers object.
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertArrayHasKey('reply_to', $body, 'reply_to must be a top-level API field');
-            self::assertSame('reply@example.com', $body['reply_to']);
-            self::assertArrayNotHasKey('Reply-To', $body['headers'] ?? [], 'Reply-To must not be duplicated in headers');
+            self::assertArrayNotHasKey('reply_to', $body, 'send_raw has no dedicated reply_to field, it is a MIME header');
+            self::assertStringContainsString('Reply-To: reply@example.com', $body['mime_message']);
 
             return $this->successResponse(['to@example.com']);
         });
@@ -242,39 +137,14 @@ class CloudflareApiTransportTest extends TestCase
         $transport->send($email);
     }
 
-    public function testNamedReplyToUsesStructuredObject(): void
+    public function testAttachmentIsPresentInMimeMessage(): void
     {
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             $body = json_decode($options['body'], true);
 
-            self::assertSame(['address' => 'reply@example.com', 'name' => 'Support'], $body['reply_to']);
-
-            return $this->successResponse(['to@example.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $email = (new Email())
-            ->from('from@example.com')
-            ->to('to@example.com')
-            ->replyTo(new Address('reply@example.com', 'Support'))
-            ->subject('Test')
-            ->text('Body');
-
-        $transport->send($email);
-    }
-
-    public function testSendWithAttachment(): void
-    {
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertArrayHasKey('attachments', $body);
-            self::assertCount(1, $body['attachments']);
-            self::assertSame('invoice.pdf', $body['attachments'][0]['filename']);
-            self::assertSame('application/pdf', $body['attachments'][0]['type']);
-            self::assertSame('attachment', $body['attachments'][0]['disposition']);
-            self::assertNotEmpty($body['attachments'][0]['content']);
+            self::assertStringContainsString('filename=invoice.pdf', $body['mime_message']);
+            self::assertStringContainsString('Content-Type: application/pdf', $body['mime_message']);
+            self::assertStringContainsString('attachment', $body['mime_message']);
 
             return $this->successResponse(['to@example.com']);
         });
@@ -291,14 +161,14 @@ class CloudflareApiTransportTest extends TestCase
         $transport->send($email);
     }
 
-    public function testSendWithCustomHeaders(): void
+    public function testCustomHeadersArePresentInMimeMessage(): void
     {
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             $body = json_decode($options['body'], true);
 
-            self::assertArrayHasKey('headers', $body);
-            self::assertSame('<original@example.com>', $body['headers']['In-Reply-To']);
-            self::assertSame('campaign-123', $body['headers']['X-Campaign-ID']);
+            self::assertArrayNotHasKey('headers', $body, 'send_raw has no dedicated headers field, they are already part of the MIME message');
+            self::assertStringContainsString('In-Reply-To: <original@example.com>', $body['mime_message']);
+            self::assertStringContainsString('X-Campaign-ID: campaign-123', $body['mime_message']);
 
             return $this->successResponse(['to@example.com']);
         });
@@ -433,22 +303,21 @@ class CloudflareApiTransportTest extends TestCase
         self::assertSame($sentMessage, $bounceEvent->getSentMessage());
     }
 
-    public function testInlineImageCidIsStrippedOfSymfonyPathPrefix(): void
+    public function testInlineImageCidMatchesBetweenAttachmentAndHtml(): void
     {
-        // Symfony generates CIDs like "@images/logo.png" for embedded images.
-        // Cloudflare rejects "@" and "/" in content IDs, so we sanitize to a plain basename
-        // and rewrite the matching cid: references in the HTML body.
+        // Symfony rewrites cid: references in the HTML to match the actual DataPart Content-ID
+        // (Email::prepareParts()) before the message is ever serialized to raw MIME, so the
+        // Cloudflare CID-sanitization workaround needed for the structured JSON API is unnecessary here.
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
             $body = json_decode($options['body'], true);
+            $mime = $body['mime_message'];
 
-            self::assertCount(1, $body['attachments']);
-            $attachment = $body['attachments'][0];
+            self::assertMatchesRegularExpression('/Content-ID:\s*<([^>]+)>/', $mime, 'Content-ID header must be present');
+            preg_match('/Content-ID:\s*<([^>]+)>/', $mime, $matches);
+            $cid = $matches[1];
 
-            self::assertSame('inline', $attachment['disposition']);
-            self::assertSame('logo.png', $attachment['filename'], 'Filename must not contain @ or path separators');
-            self::assertSame('logo.png', $attachment['content_id'], 'Content-ID must not contain @ or path separators');
-            self::assertStringContainsString('cid:logo.png', $body['html'], 'cid: reference in HTML must be rewritten to use the sanitized ID');
-            self::assertStringNotContainsString('cid:@images/logo.png', $body['html'], 'Original cid: reference must be removed from HTML');
+            self::assertStringContainsString('cid:'.$cid, $mime, 'HTML cid: reference must match the actual Content-ID');
+            self::assertStringNotContainsString('cid:@images/logo.png', $mime, 'Original resource-path style reference must have been rewritten');
 
             return $this->successResponse(['to@example.com']);
         });
@@ -463,43 +332,6 @@ class CloudflareApiTransportTest extends TestCase
             ->to('to@example.com')
             ->subject('Inline image test')
             ->html('<img src="cid:@images/logo.png" alt="logo">')
-            ->addPart($image);
-
-        $transport->send($email);
-    }
-
-    public function testInlineImageWithRealSymfonyContentIdIsSent(): void
-    {
-        // Mirrors how Symfony\Bridge\Twig\Mime\WrappedTemplatedEmail::image() actually embeds an
-        // image: it calls DataPart::getContentId(), which generates and caches a real Content-ID
-        // (an IdentificationHeader, not a ParameterizedHeader). Reading it back via
-        // getHeaderParameter('Content-ID', 'id') throws a LogicException - this test guards against
-        // that regression, which the string "@images/logo.png"-style test above does not catch
-        // because it never calls getContentId().
-        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
-            $body = json_decode($options['body'], true);
-
-            self::assertCount(1, $body['attachments']);
-            $attachment = $body['attachments'][0];
-
-            self::assertSame('inline', $attachment['disposition']);
-            self::assertNotEmpty($attachment['content_id']);
-            self::assertStringContainsString('cid:'.$attachment['content_id'], $body['html']);
-
-            return $this->successResponse(['to@example.com']);
-        });
-
-        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
-
-        $image = new DataPart('fake-png-content', 'logo.png', 'image/png', 'base64');
-        $image->asInline();
-        $cid = $image->getContentId();
-
-        $email = (new Email())
-            ->from('from@example.com')
-            ->to('to@example.com')
-            ->subject('Inline image test')
-            ->html('<img src="cid:'.$cid.'" alt="logo">')
             ->addPart($image);
 
         $transport->send($email);
