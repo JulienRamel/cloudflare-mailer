@@ -180,8 +180,6 @@ Cloudflare Email result:
 
 **Maximum 50 recipients** combined across `to`, `cc`, and `bcc`. An `InvalidArgumentException` is thrown before the API call if this limit is exceeded.
 
-**Single `Reply-To` address.** If multiple reply-to addresses are set, only the first one is sent.
-
 ## Domain setup
 
 Before sending, your domain must be onboarded in Cloudflare Email Sending.
