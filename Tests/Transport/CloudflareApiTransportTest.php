@@ -360,6 +360,52 @@ class CloudflareApiTransportTest extends TestCase
         self::assertStringContainsString('to@example.com', $sentMessage->getDebug());
     }
 
+    public function testMessageIdFromApiResponseIsUsedAsTransportMessageId(): void
+    {
+        $client = new MockHttpClient(fn () => new JsonMockResponse([
+            'success' => true,
+            'errors' => [],
+            'messages' => [],
+            'result' => [
+                'delivered' => ['to@example.com'],
+                'permanent_bounces' => [],
+                'queued' => [],
+                'message_id' => '<aB3xK9mP2qR5sT8uV0wX1yZ4cD6fG7hJ9kL0@example.com>',
+            ],
+        ]));
+
+        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
+
+        $email = (new Email())
+            ->from('from@example.com')
+            ->to('to@example.com')
+            ->subject('Test')
+            ->text('Body');
+
+        $sentMessage = $transport->send($email);
+
+        self::assertSame('<aB3xK9mP2qR5sT8uV0wX1yZ4cD6fG7hJ9kL0@example.com>', $sentMessage->getMessageId());
+        self::assertStringContainsString('Message ID: <aB3xK9mP2qR5sT8uV0wX1yZ4cD6fG7hJ9kL0@example.com>', $sentMessage->getDebug());
+    }
+
+    public function testMissingMessageIdInApiResponseKeepsSymfonyGeneratedMessageId(): void
+    {
+        $client = new MockHttpClient(fn () => $this->successResponse(['to@example.com']));
+
+        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
+
+        $email = (new Email())
+            ->from('from@example.com')
+            ->to('to@example.com')
+            ->subject('Test')
+            ->text('Body');
+
+        $sentMessage = $transport->send($email);
+
+        self::assertNotSame('', $sentMessage->getMessageId());
+        self::assertStringContainsString('Message ID: none', $sentMessage->getDebug());
+    }
+
     private function successResponse(array $delivered = [], array $bounces = [], array $queued = []): JsonMockResponse
     {
         return new JsonMockResponse([

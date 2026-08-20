@@ -108,9 +108,15 @@ final class CloudflareApiTransport extends AbstractApiTransport
         $permanentBounces = $sendResult['permanent_bounces'] ?? [];
         $delivered = $sendResult['delivered'] ?? [];
         $queued = $sendResult['queued'] ?? [];
+        $messageId = $sendResult['message_id'] ?? null;
+
+        if (null !== $messageId && '' !== $messageId) {
+            $sentMessage->setMessageId($messageId);
+        }
 
         $sentMessage->appendDebug(\sprintf(
-            "Cloudflare Email result:\n  Delivered: %s\n  Queued: %s\n  Permanent bounces: %s",
+            "Cloudflare Email result:\n  Message ID: %s\n  Delivered: %s\n  Queued: %s\n  Permanent bounces: %s",
+            $messageId ?: 'none',
             implode(', ', $delivered) ?: 'none',
             implode(', ', $queued) ?: 'none',
             implode(', ', $permanentBounces) ?: 'none',
