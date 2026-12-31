@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-31
+
 ### Fixed
 - The `Return-Path` address is used again as the envelope sender (`from`) submitted to `send_raw`.
   Since Symfony 7.4.28, 8.1.16 and 8.2.3, API transports receive the `From` address instead when an
