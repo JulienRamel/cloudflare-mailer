@@ -114,6 +114,26 @@ class CloudflareApiTransportTest extends TestCase
         $transport->send($email);
     }
 
+    public function testReturnPathIsUsedAsEnvelopeSender(): void
+    {
+        $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {
+            $body = json_decode($options['body'], true);
+
+            self::assertSame('bounce@example.com', $body['from']);
+            self::assertStringContainsString('From: Shop <shop@example.com>', $body['mime_message']);
+
+            return $this->successResponse(['to@example.com']);
+        });
+
+        $transport = new CloudflareApiTransport('ACCOUNT_ID', 'API_TOKEN', $client);
+
+        $transport->send((new Email())
+            ->from(new Address('shop@example.com', 'Shop'))
+            ->returnPath('bounce@example.com')
+            ->to('to@example.com')
+            ->text('Body'));
+    }
+
     public function testReplyToHeaderIsPresentInMimeMessage(): void
     {
         $client = new MockHttpClient(function (string $method, string $url, array $options): ResponseInterface {

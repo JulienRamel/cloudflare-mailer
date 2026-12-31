@@ -146,7 +146,9 @@ final class CloudflareApiTransport extends AbstractApiTransport
         }
 
         return [
-            'from' => $envelope->getSender()->getEncodedAddress(),
+            // Not $envelope: since Symfony 7.4.28, 8.1.16 and 8.2.3, API transports receive an envelope whose
+            // sender is the From address instead of the Return-Path, but send_raw expects the SMTP envelope sender.
+            'from' => $sentMessage->getEnvelope()->getSender()->getEncodedAddress(),
             'recipients' => array_values(array_map(
                 static fn (Address $a) => $a->getEncodedAddress(),
                 $recipients,
